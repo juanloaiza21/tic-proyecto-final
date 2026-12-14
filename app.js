@@ -190,7 +190,7 @@
   /* ---------- Interfaz ---------- */
   const cardArt = r => isImageValue(r.image)
     ? `<div class="card-art has-img"><img src="${esc(r.image)}" alt="${esc((/^img\//.test(r.image) ? 'Ilustración de ' : 'Foto de ') + r.name)}" loading="lazy"></div>`
-    : '<div class="card-art" aria-hidden="true">✳</div>';
+    : '<div class="card-art" aria-hidden="true"><svg class="ast"><use href="#ast"/></svg></div>';
   function render() {
     const q = $('#search').value.trim().toLocaleLowerCase('es'), region = $('#region').value;
     const list = recipes.filter(r => (!region || r.region === region) && [r.name, r.place, r.ingredients, r.author].join(' ').toLocaleLowerCase('es').includes(q));
