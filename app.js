@@ -2,12 +2,13 @@
 /* De fogón en fogón · recetario familiar.
    Almacenamiento: IndexedDB (base "fogon"). Antes se usaba localStorage con la clave
    "fogon-recetas-v1"; esos datos se pasan una sola vez y solo se borran tras comprobar
-   que quedaron guardados. El formato del JSON exportado no cambia (solo suma "updatedAt"). */
+   que quedaron guardados. El formato del JSON exportado no cambia (solo suma "updatedAt" y,
+   en las variantes, "parentId": el id de la receta de la que salen). */
 (() => {
   const LEGACY_KEY = 'fogon-recetas-v1';
   const DB_NAME = 'fogon', DB_VERSION = 1, STORE = 'recetas', META = 'meta';
   const MAX_AUDIO = 2 * 1024 * 1024, MAX_IMAGE_SRC = 15 * 1024 * 1024, IMAGE_EDGE = 900;
-  const EXAMPLES_VERSION = 2; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen)
+  const EXAMPLES_VERSION = 3; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen, v2 = 10 con imagen, v3 = variantes)
 
   // Recetas de ejemplo ilustrativas (no se atribuyen a ninguna persona real). Las imágenes son ilustraciones propias en img/.
   const ex = (id, name, region, place, ingredients, steps, story) => ({ id, demo: true, name, region, place, author: 'Ejemplo ilustrativo', ingredients, steps, story, image: `img/${id.replace('demo-', '')}.svg` });
@@ -25,13 +26,22 @@
   ];
   const OLD_DEMO_IDS = ['demo-ajiaco', 'demo-arepa']; // ids de los 2 ejemplos de la versión anterior
 
+  // Variantes de ejemplo (v3). Van en orden: cada padre aparece antes que sus variantes.
+  const vx = (id, parentId, name, region, place, ingredients, steps, story) => ({ id, parentId, demo: true, name, region, place, author: 'Ejemplo ilustrativo', ingredients, steps, story });
+  const variantExamples = [
+    vx('demo-ajiaco-con-crema', 'demo-ajiaco', 'Ajiaco con crema y alcaparras', 'Andina', 'Bogotá', 'Pollo\nPapa criolla, pastusa y sabanera\nMazorca\nGuascas\nSal y agua\nCrema de leche\nAlcaparras\nAguacate', 'Prepara el ajiaco como en la receta original. Sirve la crema de leche, las alcaparras y el aguacate aparte, para que cada quien los agregue a su plato.', 'Ejemplo de variante: parte de la receta original y solo cambia cómo se sirve.'),
+    vx('demo-arepa-de-huevo', 'demo-arepa', 'Arepa de huevo', 'Caribe', 'Costa Caribe', 'Harina de maíz amarillo\nAgua\nSal\nHuevos\nAceite para freír', 'Forma arepas delgadas y fríelas hasta que se inflen. Ábrelas por un lado, mete un huevo crudo, cierra la abertura con un poco de masa y vuelve a freírlas hasta que el huevo se cocine.', 'Ejemplo de variante: la masa de la arepa se fríe y se rellena con huevo.'),
+    vx('demo-arepa-de-huevo-con-carne', 'demo-arepa-de-huevo', 'Arepa de huevo con carne', 'Caribe', 'Costa Caribe', 'Harina de maíz amarillo\nAgua\nSal\nHuevos\nCarne molida guisada\nAceite para freír', 'Prepara la arepa de huevo y, junto con el huevo, agrega una cucharada de carne molida guisada antes de cerrarla y freírla otra vez.', 'Ejemplo de variante de una variante: el árbol puede tener varios niveles.'),
+    vx('demo-arepa-boyacense', 'demo-arepa', 'Arepa boyacense', 'Andina', 'Boyacá', 'Harina de maíz\nHarina de trigo\nCuajada\nMantequilla\nAzúcar\nSal', 'Mezcla las harinas con la mantequilla, el azúcar y la sal hasta tener una masa suave. Rellena cada arepa con cuajada, ciérrala y ásala a fuego lento por ambos lados.', 'Ejemplo de variante: una arepa dulce y rellena.')
+  ];
+
   const $ = s => document.querySelector(s);
   const form = $('#recipeForm'), submitBtn = form.querySelector('[type="submit"]');
   const audioInput = $('#audioFile'), audioCurrent = $('#audioCurrent');
   const imageInput = $('#imageFile'), imageCurrent = $('#imageCurrent');
   const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
-  let db = null, recipes = [], editing = null, retainedAudio = '', retainedImage = '', saving = false;
+  let db = null, recipes = [], editing = null, variantOf = '', retainedAudio = '', retainedImage = '', saving = false;
 
   /* ---------- Utilidades ---------- */
   const isAudioDataUrl = s => typeof s === 'string' && /^data:audio\//i.test(s);
@@ -72,6 +82,31 @@
   const stamp = r => (r && Number.isFinite(r.updatedAt) ? r.updatedAt : 0); // sin updatedAt = la más antigua
   const createdAt = r => { const m = /^r-(\d+)-/.exec(r.id); return m ? Number(m[1]) : 0; };
   const sortRecipes = list => [...list].sort((a, b) => createdAt(b) - createdAt(a) || String(a.name).localeCompare(String(b.name), 'es'));
+
+  /* ---------- Árbol de variantes ----------
+     Cada variante guarda "parentId". Un parentId que apunta a una receta que no existe, a sí misma
+     o que forma un ciclo (posible con copias importadas) se ignora: esa receta pasa a ser principal. */
+  function buildForest(list) {
+    const byId = new Map(list.map(r => [r.id, r])), parent = new Map();
+    for (const r of list) if (typeof r.parentId === 'string' && r.parentId !== r.id && byId.has(r.parentId)) parent.set(r.id, r.parentId);
+    for (const r of list) { // rompe ciclos: dentro del ciclo, la receta con el id menor queda como principal
+      const path = [], seen = new Set();
+      let cur = r.id;
+      while (cur !== undefined && !seen.has(cur)) { seen.add(cur); path.push(cur); cur = parent.get(cur); }
+      if (cur !== undefined) parent.delete(path.slice(path.indexOf(cur)).reduce((a, b) => (b < a ? b : a)));
+    }
+    const children = new Map(), roots = [];
+    for (const r of list) {
+      const p = parent.get(r.id);
+      if (p === undefined) roots.push(r);
+      else { if (!children.has(p)) children.set(p, []); children.get(p).push(r); }
+    }
+    for (const kids of children.values()) kids.sort((a, b) => createdAt(a) - createdAt(b) || String(a.name).localeCompare(String(b.name), 'es'));
+    const rootOf = id => { while (parent.has(id)) id = parent.get(id); return byId.get(id); };
+    const descendants = id => { const out = [], stack = [...(children.get(id) || [])].reverse(); while (stack.length) { const r = stack.pop(); out.push(r); stack.push(...[...(children.get(r.id) || [])].reverse()); } return out; };
+    return { byId, parent, children, roots, rootOf, descendants };
+  }
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const readAsDataUrl = file => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
@@ -171,18 +206,22 @@
 
   /* ---------- Ejemplos: se agregan las recetas nuevas e imágenes una sola vez ---------- */
   async function upgradeExamples() {
-    if ((await getMeta('examplesVersion')) >= EXAMPLES_VERSION) return;
+    const ver = Number(await getMeta('examplesVersion')) || 0;
+    if (ver >= EXAMPLES_VERSION) return;
     const tx = db.transaction(STORE, 'readwrite', { durability: 'strict' }), st = tx.objectStore(STORE);
-    for (const exm of examples) {
-      const rq = st.get(exm.id);
-      rq.onsuccess = () => {
-        try {
-          const cur = rq.result;
-          if (!cur) { if (!OLD_DEMO_IDS.includes(exm.id)) st.add(exm); } // los 2 ejemplos viejos que se borraron no vuelven
+    const rq = st.getAll();
+    rq.onsuccess = () => {
+      try {
+        const have = new Map(rq.result.map(r => [r.id, r]));
+        if (ver < 2) for (const exm of examples) {
+          const cur = have.get(exm.id);
+          if (!cur) { if (!OLD_DEMO_IDS.includes(exm.id)) { st.add(exm); have.set(exm.id, exm); } } // los 2 ejemplos viejos que se borraron no vuelven
           else if (cur.demo === true && !cur.image) st.put({ ...cur, image: exm.image }); // solo si nadie los editó
-        } catch (err) { try { tx.abort(); } catch {} } // todo o nada: sin la marca, se reintenta la próxima vez
-      };
-    }
+        }
+        // Las variantes de ejemplo se agregan una sola vez y solo si su receta de origen sigue existiendo.
+        if (ver < 3) for (const v of variantExamples) if (!have.has(v.id) && have.has(v.parentId)) { st.add(v); have.set(v.id, v); }
+      } catch (err) { try { tx.abort(); } catch {} } // todo o nada: sin la marca, se reintenta la próxima vez
+    };
     await txDone(tx);
     await putMeta('examplesVersion', EXAMPLES_VERSION);
   }
@@ -191,11 +230,20 @@
   const cardArt = r => isImageValue(r.image)
     ? `<div class="card-art has-img"><img src="${esc(r.image)}" alt="${esc((/^img\//.test(r.image) ? 'Ilustración de ' : 'Foto de ') + r.name)}" loading="lazy"></div>`
     : '<div class="card-art" aria-hidden="true"><svg class="ast"><use href="#ast"/></svg></div>';
+  // Las tarjetas muestran solo las recetas principales; una receta aparece si ella o alguna de sus variantes coincide.
   function render() {
     const q = $('#search').value.trim().toLocaleLowerCase('es'), region = $('#region').value;
-    const list = recipes.filter(r => (!region || r.region === region) && [r.name, r.place, r.ingredients, r.author].join(' ').toLocaleLowerCase('es').includes(q));
-    $('#cards').innerHTML = list.map(r => `<article class="card">${cardArt(r)}<div class="cardbody"><span class="tag">${esc(r.region || 'Sin región')} ${r.demo ? ' · Ejemplo' : ''}</span><h3>${esc(r.name)}</h3><p>${esc(r.place || 'Una historia para recordar')}<br>${esc(r.author || '')}</p><button class="cardbutton" data-id="${esc(r.id)}">Ver receta</button></div></article>`).join('');
-    $('#empty').hidden = !!list.length;
+    const matches = r => (!region || r.region === region) && [r.name, r.place, r.ingredients, r.author].join(' ').toLocaleLowerCase('es').includes(q);
+    const forest = buildForest(recipes), html = [];
+    for (const r of forest.roots) {
+      const desc = forest.descendants(r.id), hits = (q || region) ? desc.filter(matches) : [];
+      if (!matches(r) && !hits.length) continue;
+      const names = hits.slice(0, 3).map(v => `«${esc(v.name)}»`).join(', ') + (hits.length > 3 ? ` y ${hits.length - 3} más` : '');
+      const variants = desc.length ? `<div class="cardvariants">${plural(desc.length, 'variante', 'variantes')}${hits.length ? `<span>Coincide: ${names}</span>` : ''}</div>` : '';
+      html.push(`<article class="card">${cardArt(r)}<div class="cardbody"><span class="tag">${esc(r.region || 'Sin región')} ${r.demo ? ' · Ejemplo' : ''}</span><h3>${esc(r.name)}</h3><p>${esc(r.place || 'Una historia para recordar')}<br>${esc(r.author || '')}</p>${variants}<button class="cardbutton" data-id="${esc(r.id)}">Ver receta${desc.length ? ' y variantes' : ''}</button></div></article>`);
+    }
+    $('#cards').innerHTML = html.join('');
+    $('#empty').hidden = !!html.length;
   }
   function syncCurrentAudio() {
     const player = audioCurrent.querySelector('audio');
@@ -214,29 +262,46 @@
     submitBtn.textContent = on ? 'Guardando…' : 'Guardar receta';
   }
   function reset() {
-    form.reset(); editing = null; retainedAudio = ''; retainedImage = ''; syncCurrentAudio(); syncCurrentImage();
+    form.reset(); editing = null; variantOf = ''; retainedAudio = ''; retainedImage = ''; syncCurrentAudio(); syncCurrentImage();
     $('#formTitle').textContent = 'Una nueva receta';
     $('#cancel').hidden = true;
     setStatus('');
   }
+  function treeHtml(forest, id, current) {
+    const r = forest.byId.get(id), kids = forest.children.get(id) || [];
+    return `<li><button type="button" class="treenode" data-open="${esc(id)}"${id === current ? ' aria-current="true"' : ''}>${esc(r.name)}</button>${r.region ? `<span class="treemeta">${esc(r.region)}</span>` : ''}${kids.length ? `<ul>${kids.map(k => treeHtml(forest, k.id, current)).join('')}</ul>` : ''}</li>`;
+  }
   function show(id) {
     const r = recipes.find(x => x.id === id);
     if (!r) return;
+    const forest = buildForest(recipes), root = forest.rootOf(id), parentId = forest.parent.get(id);
+    const kids = forest.children.get(id) || [];
+    const parentLine = parentId ? `<p class="variantof">Variante de <button type="button" class="treenode" data-open="${esc(parentId)}">${esc(forest.byId.get(parentId).name)}</button></p>` : '';
+    const tree = forest.descendants(root.id).length ? `<div class="treebox"><h3>Árbol de variantes</h3><ul class="tree">${treeHtml(forest, root.id, id)}</ul></div>` : '';
     const pic = isImageValue(r.image) ? `<img class="detail-img" src="${esc(r.image)}" alt="${esc((/^img\//.test(r.image) ? 'Ilustración de ' : 'Foto de ') + r.name)}">` : '';
-    $('#detailContent').innerHTML = `${pic}<span class="tag">${esc(r.region || 'Receta familiar')}${r.demo ? ' · Ejemplo ilustrativo' : ''}</span><h2>${esc(r.name)}</h2><p>${esc(r.place)} ${r.author && !r.demo ? '· Compartida por ' + esc(r.author) : ''}</p><h3>Ingredientes</h3><p class="detailtext">${esc(r.ingredients)}</p><h3>Preparación</h3><p class="detailtext">${esc(r.steps)}</p>${r.story ? `<h3>Su historia y sus secretos</h3><p class="detailtext">${esc(r.story)}</p>` : ''}${r.audio ? `<h3>Nota de voz</h3><audio controls src="${esc(r.audio)}"></audio>` : ''}<div class="buttons"><button class="button" id="edit">Editar</button><button class="outline" id="delete">Eliminar</button><button class="outline" id="close">Cerrar</button></div>`;
-    $('#detail').showModal();
+    $('#detailContent').innerHTML = `${pic}<span class="tag">${esc(r.region || 'Receta familiar')}${parentId ? ' · Variante' : ''}${r.demo ? ' · Ejemplo ilustrativo' : ''}</span><h2>${esc(r.name)}</h2>${parentLine}<p>${esc(r.place)} ${r.author && !r.demo ? '· Compartida por ' + esc(r.author) : ''}</p>${tree}<h3>Ingredientes</h3><p class="detailtext">${esc(r.ingredients)}</p><h3>Preparación</h3><p class="detailtext">${esc(r.steps)}</p>${r.story ? `<h3>Su historia y sus secretos</h3><p class="detailtext">${esc(r.story)}</p>` : ''}${r.audio ? `<h3>Nota de voz</h3><audio controls src="${esc(r.audio)}"></audio>` : ''}<div class="buttons"><button class="button" id="edit">Editar</button><button class="outline" id="variant">Crear variante</button><button class="outline" id="delete">Eliminar</button><button class="outline" id="close">Cerrar</button></div>`;
+    const dlg = $('#detail');
+    if (!dlg.open) dlg.showModal(); else dlg.scrollTop = 0; // al saltar de una variante a otra el diálogo ya está abierto
     $('#close').onclick = () => $('#detail').close();
     $('#delete').onclick = async () => {
-      if (!confirm('¿Eliminar esta receta?')) return;
+      // Las variantes directas no se borran: pasan a depender de la receta de la que salía esta, o quedan como principales.
+      const newParent = parentId ? forest.byId.get(parentId) : null;
+      const msg = kids.length
+        ? `¿Eliminar esta receta?\n\nSus variantes no se borran: ${plural(kids.length, 'variante directa', 'variantes directas')} ${kids.length === 1 ? 'pasará' : 'pasarán'} a ${newParent ? `ser ${kids.length === 1 ? 'variante' : 'variantes'} de «${newParent.name}»` : `ser ${kids.length === 1 ? 'receta principal' : 'recetas principales'}`}.`
+        : '¿Eliminar esta receta?';
+      if (!confirm(msg)) return;
       try {
-        await persist([], [id]);
-        recipes = recipes.filter(x => x.id !== id);
+        const now = Date.now();
+        const moved = kids.map(k => { const c = { ...k, updatedAt: now }; if (newParent) c.parentId = newParent.id; else delete c.parentId; return c; });
+        await persist(moved, [id]);
+        const movedIds = new Set(moved.map(c => c.id));
+        recipes = sortRecipes([...moved, ...recipes.filter(x => x.id !== id && !movedIds.has(x.id))]);
         render();
         $('#detail').close();
       } catch (err) { alert(storageMessage(err)); }
     };
     $('#edit').onclick = () => {
-      editing = id; retainedAudio = r.audio || ''; retainedImage = isImageValue(r.image) ? r.image : '';
+      editing = id; variantOf = typeof r.parentId === 'string' ? r.parentId : ''; retainedAudio = r.audio || ''; retainedImage = isImageValue(r.image) ? r.image : '';
       for (const n of ['name', 'region', 'place', 'author', 'ingredients', 'steps', 'story']) form.elements[n].value = r[n] || '';
       audioInput.value = ''; imageInput.value = '';
       syncCurrentAudio(); syncCurrentImage(); setStatus('');
@@ -246,9 +311,22 @@
       location.hash = 'guardar';
       form.elements.name.focus();
     };
+    // Nueva variante: parte de la receta actual (sin nombre, autor, historia ni adjuntos) y queda colgando de ella.
+    $('#variant').onclick = () => {
+      reset();
+      variantOf = id;
+      for (const n of ['region', 'place', 'ingredients', 'steps']) form.elements[n].value = r[n] || '';
+      $('#formTitle').textContent = `Nueva variante de «${r.name}»`;
+      $('#cancel').hidden = false;
+      setStatus('Partimos de la receta original: dale un nombre y cambia lo que hace distinta a esta variante.');
+      $('#detail').close();
+      location.hash = 'guardar';
+      form.elements.name.focus();
+    };
   }
 
   $('#cards').onclick = e => { const b = e.target.closest('[data-id]'); if (b) show(b.dataset.id); };
+  $('#detailContent').onclick = e => { const b = e.target.closest('[data-open]'); if (b) show(b.dataset.open); };
   $('#search').oninput = render;
   $('#region').onchange = render;
   $('#cancel').onclick = reset;
@@ -278,6 +356,8 @@
       if (photo) image = await fileToJpeg(photo);
       const data = Object.fromEntries(new FormData(form).entries());
       const item = { ...data, id: editing || ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)), audio, image, demo: false, updatedAt: Date.now() };
+      // Al editar se conserva el parentId tal cual; una variante nueva solo se cuelga si su receta de origen sigue existiendo.
+      if (variantOf && (editing || recipes.some(x => x.id === variantOf))) item.parentId = variantOf;
       await persist([item]);
       recipes = sortRecipes([item, ...recipes.filter(r => r.id !== item.id)]);
       reset(); render();
@@ -314,6 +394,7 @@
       if ('audio' in item && !isAudioDataUrl(item.audio)) { if (item.audio) droppedAudio++; item.audio = ''; }
       if ('image' in item && !isImageValue(item.image)) { if (item.image) droppedImage++; item.image = ''; } // nunca URLs externas
       if (!Number.isFinite(item.updatedAt)) delete item.updatedAt; // sin fecha válida = la más antigua
+      if ('parentId' in item && (typeof item.parentId !== 'string' || !item.parentId)) delete item.parentId; // un parentId inválido se ignora
       const prev = byId.get(item.id);
       if (!prev || stamp(item) > stamp(prev)) byId.set(item.id, item);
     }
@@ -370,7 +451,7 @@
     } catch (err) {
       console.warn('IndexedDB no está disponible', err);
       db = null;
-      recipes = sortRecipes(examples);
+      recipes = sortRecipes([...examples, ...variantExamples]);
       notice = 'Este navegador no permite guardar recetas ahora (por ejemplo, en navegación privada). Puedes explorar la app, pero lo que escribas no se conservará.';
     }
     showNotice(notice);

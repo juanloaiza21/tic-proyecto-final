@@ -8,9 +8,10 @@ Recetario familiar para guardar recetas, su historia y una nota de voz. Prototip
 
 - Las recetas se guardan **solo en el navegador** del dispositivo (IndexedDB); no se envían a ningún servidor. Si se borran los datos del sitio, se pierden: conviene descargar una copia.
 - Trae 10 recetas de ejemplo ilustrativas (no se atribuyen a ninguna persona) de las seis regiones, con ilustraciones propias en `img/`.
+- **Árbol de variantes**: desde cualquier receta se puede *Crear variante*; la variante parte de la receta original y queda colgando de ella, y una variante puede tener sus propias variantes. El recetario muestra solo las recetas principales (con cuántas variantes tienen; la búsqueda y el filtro también encuentran una receta por sus variantes), y el detalle muestra el árbol completo para saltar entre ramas. Al eliminar una receta sus variantes no se borran: suben un nivel. Trae 4 variantes de ejemplo (ajiaco y arepas).
 - Cada receta puede llevar una **foto**: se reduce sola (lado mayor de 900 px, JPEG) para ocupar poco espacio. Se rechazan los archivos que no son imágenes.
 - Se puede adjuntar un archivo de audio (hasta 2 MB). La app **no graba voz**: se graba con otra aplicación y se adjunta aquí. Los archivos que no son de audio se rechazan.
-- **Descargar copia / Importar copia**: exporta e importa un JSON. Al importar, las recetas se combinan por `id`; si una receta existe en ambos lados se conserva la versión con `updatedAt` más reciente (sin ese campo cuenta como la más antigua) y no se borra ninguna.
+- **Descargar copia / Importar copia**: exporta e importa un JSON. Al importar, las recetas se combinan por `id`; si una receta existe en ambos lados se conserva la versión con `updatedAt` más reciente (sin ese campo cuenta como la más antigua) y no se borra ninguna. Cada variante guarda en `parentId` el `id` de la receta de la que sale; un `parentId` que no apunta a ninguna receta o que forma un ciclo se ignora y esa receta se muestra como principal.
 - Se puede agregar a la pantalla de inicio y abrirse como web app (`manifest.webmanifest`).
 
 ## Archivos
