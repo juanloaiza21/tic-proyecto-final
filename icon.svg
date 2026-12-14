@@ -2,5 +2,9 @@
   <rect width="512" height="512" fill="#344e3b"/>
   <circle cx="256" cy="256" r="168" fill="#f5f1dc" stroke="#c0754e" stroke-width="16"/>
   <circle cx="256" cy="256" r="138" fill="none" stroke="#d99d6e" stroke-width="4"/>
-  <path d="M256 166V346M166 256H346M192 192L320 320M320 192L192 320" stroke="#b84e36" stroke-width="26" stroke-linecap="round" fill="none"/>
+  <g fill="none" stroke="#b84e36" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M204 170v42a22 22 0 0 0 44 0v-42M226 170v52M226 234v112"/>
+    <ellipse cx="296" cy="206" rx="24" ry="38" fill="#b84e36"/>
+    <path d="M296 244v102"/>
+  </g>
 </svg>
