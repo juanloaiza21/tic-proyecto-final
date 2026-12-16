@@ -2,7 +2,9 @@
 
 Recetario familiar para guardar recetas, su historia y una nota de voz. Prototipo académico en HTML, CSS y JavaScript puro: sin servidor, sin frameworks y sin proceso de compilación.
 
-**Abrir la app:** https://juanloaiza21.github.io/tic-proyecto-final/
+**Abrir la app (producción, AWS Amplify):** https://tic-proyecto-final.amplify.app
+
+También sigue disponible una copia en GitHub Pages: https://juanloaiza21.github.io/tic-proyecto-final/
 
 ## Cómo funciona
 
@@ -25,3 +27,15 @@ python3 -m http.server 8000
 ```
 
 y abrir http://localhost:8000
+
+## Despliegue en AWS Amplify
+
+La app es estática: no necesita compilación. `deploy-amplify.sh` copia solo los archivos de la app a una carpeta temporal y la publica con `aws amplifygen3 deploy --prebuilt`.
+
+```bash
+aws login                      # una sola vez (en WSL: aws login --remote)
+./deploy-amplify.sh            # entorno preview
+./deploy-amplify.sh production # producción
+```
+
+Requiere el AWS CLI v2 con `aws amplifygen3` (probado con 2.44.1). Si se agrega un archivo nuevo a la app, hay que sumarlo a la lista del script.
