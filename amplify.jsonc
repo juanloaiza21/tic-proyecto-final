@@ -1,0 +1,21 @@
+{
+  "name": "tic-proyecto-final",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "node scripts/build.mjs",
+    "output_directory": "dist"
+  },
+  "backend": {
+    "auth": {
+      "appName": "De fogon en fogon",
+      "emailAndPassword": {
+        "enabled": true,
+        "minPasswordLength": 8
+      }
+    }
+  }
+}

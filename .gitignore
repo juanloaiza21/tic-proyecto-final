@@ -1,3 +1,7 @@
 .amplify/
 .secrets/
 amplify.local.json
+
+/amplify.local.json
+node_modules/
+dist/

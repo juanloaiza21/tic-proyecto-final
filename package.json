@@ -1,0 +1,9 @@
+{
+  "name": "de-fogon-en-fogon",
+  "private": true,
+  "description": "Recetario familiar: app estática con cuenta y nube en AWS Amplify",
+  "scripts": { "build": "node scripts/build.mjs" },
+  "dependencies": { "@aws-amplifygen3/backend-client-js": "^1.0.0" },
+  "devDependencies": { "esbuild": "^0.25.0" },
+  "engines": { "node": ">=22.12.0" }
+}

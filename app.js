@@ -42,6 +42,10 @@
   const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   let db = null, recipes = [], editing = null, variantOf = '', retainedAudio = '', retainedImage = '', saving = false;
+  // Puente para la cuenta y la nube (nube.js, solo en el sitio con backend): avisa cuando el usuario guarda o borra recetas.
+  const listeners = { put: [], remove: [] };
+  const emit = (type, payload) => { for (const fn of listeners[type]) { try { fn(payload); } catch (err) { console.warn(err); } } };
+  let readyResolve; const ready = new Promise(res => { readyResolve = res; });
 
   /* ---------- Utilidades ---------- */
   const isAudioDataUrl = s => typeof s === 'string' && /^data:audio\//i.test(s);
@@ -296,14 +300,14 @@
         await persist(moved, [id]);
         const movedIds = new Set(moved.map(c => c.id));
         recipes = sortRecipes([...moved, ...recipes.filter(x => x.id !== id && !movedIds.has(x.id))]);
-        render();
+        render(); emit('remove', [id]); if (moved.length) emit('put', moved);
         $('#detail').close();
       } catch (err) { alert(storageMessage(err)); }
     };
     $('#edit').onclick = () => {
       editing = id; variantOf = typeof r.parentId === 'string' ? r.parentId : ''; retainedAudio = r.audio || ''; retainedImage = isImageValue(r.image) ? r.image : '';
       for (const n of ['name', 'region', 'place', 'author', 'ingredients', 'steps', 'story']) form.elements[n].value = r[n] || '';
-      audioInput.value = ''; imageInput.value = '';
+      audioInput.value = ''; imageInput.value = ''; form.elements.isPublic.checked = !!r.isPublic;
       syncCurrentAudio(); syncCurrentImage(); setStatus('');
       $('#formTitle').textContent = 'Editar receta';
       $('#cancel').hidden = false;
@@ -355,12 +359,12 @@
       if (file) audio = await readAsDataUrl(file);
       if (photo) image = await fileToJpeg(photo);
       const data = Object.fromEntries(new FormData(form).entries());
-      const item = { ...data, id: editing || ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)), audio, image, demo: false, updatedAt: Date.now() };
+      const item = { ...data, id: editing || ('r-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7)), audio, image, demo: false, isPublic: !!form.elements.isPublic.checked, updatedAt: Date.now() };
       // Al editar se conserva el parentId tal cual; una variante nueva solo se cuelga si su receta de origen sigue existiendo.
       if (variantOf && (editing || recipes.some(x => x.id === variantOf))) item.parentId = variantOf;
       await persist([item]);
       recipes = sortRecipes([item, ...recipes.filter(r => r.id !== item.id)]);
-      reset(); render();
+      reset(); render(); emit('put', [item]);
       setStatus('Receta guardada en este navegador.');
       location.hash = 'recetas';
     } catch (err) {
@@ -393,6 +397,7 @@
       for (const k of ['region', 'place', 'author', 'story']) if (k in item && typeof item[k] !== 'string') item[k] = item[k] == null ? '' : String(item[k]);
       if ('audio' in item && !isAudioDataUrl(item.audio)) { if (item.audio) droppedAudio++; item.audio = ''; }
       if ('image' in item && !isImageValue(item.image)) { if (item.image) droppedImage++; item.image = ''; } // nunca URLs externas
+      if ('isPublic' in item) item.isPublic = item.isPublic === true;
       if (!Number.isFinite(item.updatedAt)) delete item.updatedAt; // sin fecha válida = la más antigua
       if ('parentId' in item && (typeof item.parentId !== 'string' || !item.parentId)) delete item.parentId; // un parentId inválido se ignora
       const prev = byId.get(item.id);
@@ -432,7 +437,7 @@
       await persist(changes);
       const ids = new Set(changes.map(r => r.id));
       recipes = sortRecipes([...changes, ...recipes.filter(r => !ids.has(r.id))]);
-      render();
+      render(); emit('put', changes.filter(r => !r.demo));
       $('#backupStatus').textContent = `Copia combinada. Nuevas: ${plan.added.length} · actualizadas: ${plan.updated.length} · sin cambios: ${plan.kept}.` + (prepared.droppedAudio ? ` Audios descartados por no ser de audio: ${prepared.droppedAudio}.` : '') + (prepared.droppedImage ? ` Imágenes descartadas por no ser válidas: ${prepared.droppedImage}.` : '');
     } catch (err) {
       alert(err instanceof InvalidCopy ? 'No se pudo abrir la copia. Selecciona un archivo de recetas válido.' : storageMessage(err));
@@ -456,5 +461,32 @@
     }
     showNotice(notice);
     render();
+    readyResolve();
   })();
+
+  window.FogonApp = {
+    ready, notice: showNotice, esc, isImageValue, isAudioDataUrl,
+    on: (type, fn) => listeners[type].push(fn),
+    list: () => recipes.map(r => ({ ...r })),
+    // Mezcla recetas que vienen de la nube: gana la versión con updatedAt más reciente. Devuelve cuántas cambió.
+    // Quita recetas que se borraron en otro dispositivo (sus variantes quedan como principales). Devuelve cuántas quitó.
+    async remove(ids) {
+      const del = new Set(ids), hay = recipes.filter(r => del.has(r.id)).map(r => r.id);
+      if (!hay.length) return 0;
+      await persist([], hay);
+      recipes = recipes.filter(r => !del.has(r.id));
+      render();
+      return hay.length;
+    },
+    async apply(list) {
+      const { items } = prepareImport(list), cur = new Map(recipes.map(r => [r.id, r]));
+      const changes = items.filter(r => !cur.has(r.id) || stamp(r) > stamp(cur.get(r.id)));
+      if (!changes.length) return 0;
+      await persist(changes);
+      const ids = new Set(changes.map(r => r.id));
+      recipes = sortRecipes([...changes, ...recipes.filter(r => !ids.has(r.id))]);
+      render();
+      return changes.length;
+    },
+  };
 })();
