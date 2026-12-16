@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { build } from 'esbuild';
 
-const ARCHIVOS = ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
+const ARCHIVOS = ['index.html', 'app.js', 'style.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'creditos.html'];
 fs.rmSync('dist', { recursive: true, force: true });
 fs.mkdirSync('dist', { recursive: true });
 for (const f of ARCHIVOS) fs.copyFileSync(f, `dist/${f}`);

@@ -8,10 +8,12 @@
   const LEGACY_KEY = 'fogon-recetas-v1';
   const DB_NAME = 'fogon', DB_VERSION = 1, STORE = 'recetas', META = 'meta';
   const MAX_AUDIO = 2 * 1024 * 1024, MAX_IMAGE_SRC = 15 * 1024 * 1024, IMAGE_EDGE = 900;
-  const EXAMPLES_VERSION = 3; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen, v2 = 10 con imagen, v3 = variantes)
+  const EXAMPLES_VERSION = 4; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen, v2 = 10 con imagen, v3 = variantes, v4 = fotos reales)
+  // Platos con foto real (img/<plato>.jpg, créditos en creditos.html); los demás conservan su ilustración (img/<plato>.svg).
+  const FOTOS = ['ajiaco', 'arepa', 'bandeja-paisa', 'arroz-con-coco', 'mote-de-queso', 'ternera-a-la-llanera', 'rondon'];
 
   // Recetas de ejemplo ilustrativas (no se atribuyen a ninguna persona real). Las imágenes son ilustraciones propias en img/.
-  const ex = (id, name, region, place, ingredients, steps, story) => ({ id, demo: true, name, region, place, author: 'Ejemplo ilustrativo', ingredients, steps, story, image: `img/${id.replace('demo-', '')}.svg` });
+  const ex = (id, name, region, place, ingredients, steps, story) => ({ id, demo: true, name, region, place, author: 'Ejemplo ilustrativo', ingredients, steps, story, image: `img/${id.replace('demo-', '')}.${FOTOS.includes(id.replace('demo-', '')) ? 'jpg' : 'svg'}` });
   const examples = [
     ex('demo-ajiaco', 'Ajiaco para compartir', 'Andina', 'Bogotá', 'Pollo\nPapa criolla, pastusa y sabanera\nMazorca\nGuascas\nSal y agua', 'Cocina el pollo con agua y sal. Agrega la mazorca y las papas. Cuando estén suaves, incorpora las guascas y sirve caliente.', 'Este ejemplo muestra cómo podría guardarse una receta. Cada familia tiene su propia versión; reemplázalo por la de tu casa.'),
     ex('demo-arepa', 'Arepas de maíz', 'Andina', 'Colombia', 'Maíz cocido o harina de maíz\nAgua\nSal', 'Prepara una masa suave, forma las arepas con las manos y cocínalas en un tiesto o sartén hasta dorar por ambos lados.', 'Las formas de preparar arepas cambian entre regiones y familias. Pregunta por la versión que conoces.'),
@@ -223,6 +225,8 @@
           else if (cur.demo === true && !cur.image) st.put({ ...cur, image: exm.image }); // solo si nadie los editó
         }
         // Las variantes de ejemplo se agregan una sola vez y solo si su receta de origen sigue existiendo.
+        // v4: los ejemplos que nadie editó pasan de la ilustración a la foto real.
+        if (ver < 4) for (const exm of examples) { const cur = have.get(exm.id); if (cur && cur.demo === true && /^img\/[a-z0-9-]+\.svg$/.test(cur.image || '') && cur.image !== exm.image) st.put({ ...cur, image: exm.image }); }
         if (ver < 3) for (const v of variantExamples) if (!have.has(v.id) && have.has(v.parentId)) { st.add(v); have.set(v.id, v); }
       } catch (err) { try { tx.abort(); } catch {} } // todo o nada: sin la marca, se reintenta la próxima vez
     };
