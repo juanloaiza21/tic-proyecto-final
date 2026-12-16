@@ -8,9 +8,9 @@
   const LEGACY_KEY = 'fogon-recetas-v1';
   const DB_NAME = 'fogon', DB_VERSION = 1, STORE = 'recetas', META = 'meta';
   const MAX_AUDIO = 2 * 1024 * 1024, MAX_IMAGE_SRC = 15 * 1024 * 1024, IMAGE_EDGE = 900;
-  const EXAMPLES_VERSION = 4; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen, v2 = 10 con imagen, v3 = variantes, v4 = fotos reales)
+  const EXAMPLES_VERSION = 5; // versión del conjunto de ejemplos (v1 = 2 ejemplos sin imagen, v2 = 10 con imagen, v3 = variantes, v4 = fotos reales, v5 = fotos de todos los ejemplos)
   // Platos con foto real (img/<plato>.jpg, créditos en creditos.html); los demás conservan su ilustración (img/<plato>.svg).
-  const FOTOS = ['ajiaco', 'arepa', 'bandeja-paisa', 'arroz-con-coco', 'mote-de-queso', 'ternera-a-la-llanera', 'rondon'];
+  const FOTOS = ['ajiaco', 'arepa', 'bandeja-paisa', 'arroz-con-coco', 'mote-de-queso', 'ternera-a-la-llanera', 'rondon', 'tamal-tolimense', 'maito-de-pescado', 'encocado-de-pescado'];
 
   // Recetas de ejemplo ilustrativas (no se atribuyen a ninguna persona real). Las imágenes son ilustraciones propias en img/.
   const ex = (id, name, region, place, ingredients, steps, story) => ({ id, demo: true, name, region, place, author: 'Ejemplo ilustrativo', ingredients, steps, story, image: `img/${id.replace('demo-', '')}.${FOTOS.includes(id.replace('demo-', '')) ? 'jpg' : 'svg'}` });
@@ -226,7 +226,7 @@
         }
         // Las variantes de ejemplo se agregan una sola vez y solo si su receta de origen sigue existiendo.
         // v4: los ejemplos que nadie editó pasan de la ilustración a la foto real.
-        if (ver < 4) for (const exm of examples) { const cur = have.get(exm.id); if (cur && cur.demo === true && /^img\/[a-z0-9-]+\.svg$/.test(cur.image || '') && cur.image !== exm.image) st.put({ ...cur, image: exm.image }); }
+        if (ver < 5) for (const exm of examples) { const cur = have.get(exm.id); if (cur && cur.demo === true && /^img\/[a-z0-9-]+\.svg$/.test(cur.image || '') && cur.image !== exm.image) st.put({ ...cur, image: exm.image }); }
         if (ver < 3) for (const v of variantExamples) if (!have.has(v.id) && have.has(v.parentId)) { st.add(v); have.set(v.id, v); }
       } catch (err) { try { tx.abort(); } catch {} } // todo o nada: sin la marca, se reintenta la próxima vez
     };
